@@ -334,6 +334,96 @@ void main() {
         exact.dispose();
       });
 
+      final Map<String, Widget Function(Widget)> backdrops = <String, Widget Function(Widget)>{
+        'a backdrop filter': (Widget b) => b,
+        'a backdrop filter in a ClipRRect': (Widget b) =>
+            ClipRRect(borderRadius: const BorderRadius.all(Radius.circular(12)), child: b),
+        'a backdrop filter in a scaled ClipRect': (Widget b) => Transform.scale(scale: 1.5, child: ClipRect(child: b)),
+        'a backdrop filter in a ClipPath': (Widget b) => ClipPath(clipper: _TriangleClipper(), child: b),
+        'a backdrop filter in a skewed ClipRect': (Widget b) => Transform(
+          transform: Matrix4.skewX(0.2),
+          child: ClipRect(child: b),
+        ),
+        'a backdrop filter in a rotated ClipRect': (Widget b) =>
+            Transform.rotate(angle: 0.3, child: ClipRect(child: b)),
+      };
+      for (final MapEntry<String, Widget Function(Widget)> e in backdrops.entries) {
+        testWidgets('${e.key} with no layer open above it is drawn through its filter', (WidgetTester tester) async {
+          final _Shot apart = await _shoot(tester, _backdropOverScene(e.value));
+          expect(apart.log.unhandledLayers, <String>['BackdropFilterLayer']);
+          expect(
+            await _differing(tester, apart.stock, apart.pass),
+            greaterThan(0),
+            reason: 'the fixture does not diverge, so the backdrop is not tested',
+          );
+          apart.dispose();
+
+          final _Shot shot = await _shoot(tester, _backdropOverScene(e.value), fallback: 1);
+          expect(shot.log.errors, isEmpty);
+          expect(shot.log.unhandledLayers, isEmpty);
+          expect(shot.log.fellBack, isEmpty);
+          expect(shot.liveTreeChanges, isEmpty);
+          expect(await _differing(tester, shot.stock, shot.pass, tolerance: 2), 0);
+          shot.dispose();
+        });
+      }
+
+      testWidgets('a canvas call made before a backdrop filter is drawn as the engine draws it', (
+        WidgetTester tester,
+      ) async {
+        late ui.Image image;
+        final ui.PictureRecorder recorder = ui.PictureRecorder();
+        Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 4, 4), Paint()..color = const Color(0xFFFFFF00));
+        image = recorder.endRecording().toImageSync(4, 4);
+        addTearDown(image.dispose);
+        final _Shot shot = await _shoot(
+          tester,
+          Stack(
+            children: <Widget>[
+              _scene(),
+              Positioned.fill(child: CustomPaint(painter: _EveryCall(image))),
+              Positioned(
+                left: 10,
+                top: 10,
+                width: 40,
+                height: 40,
+                child: BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+                  child: const ColoredBox(color: Color(0x40FFFFFF)),
+                ),
+              ),
+            ],
+          ),
+          fallback: 1,
+        );
+        expect(shot.log.errors, isEmpty);
+        expect(shot.log.unhandledLayers, isEmpty);
+        expect(shot.log.fellBack, isEmpty);
+        expect(await _differing(tester, shot.stock, shot.pass, tolerance: 2), 0);
+        shot.dispose();
+      });
+
+      testWidgets('a backdrop filter under an open layer stays named, drawn without its filter', (
+        WidgetTester tester,
+      ) async {
+        final Map<String, Widget Function(Widget)> layers = <String, Widget Function(Widget)>{
+          'an opacity': (Widget b) => Opacity(opacity: 0.5, child: b),
+          'a colour filter': (Widget b) => ColorFiltered(
+            colorFilter: const ColorFilter.mode(Color(0xFF00FFFF), BlendMode.modulate),
+            child: b,
+          ),
+        };
+        for (final MapEntry<String, Widget Function(Widget)> e in layers.entries) {
+          final _Shot shot = await _shoot(tester, e.value(_backdropOverScene((Widget b) => b)), fallback: 1);
+          expect(shot.log.errors, isEmpty, reason: e.key);
+          expect(shot.log.unhandledLayers, <String>['BackdropFilterLayer'], reason: e.key);
+          expect(shot.log.fellBack, isEmpty, reason: e.key);
+          expect(shot.liveTreeChanges, isEmpty, reason: e.key);
+          expect(await _differing(tester, shot.stock, shot.pass), greaterThan(0), reason: e.key);
+          shot.dispose();
+        }
+      });
+
       // The engine would draw what the pass subtracts, and a subtree that
       // holds glass would hold the glass itself.
       testWidgets('a subtree the pass subtracted from is left as the pass drew it', (WidgetTester tester) async {
@@ -374,24 +464,7 @@ void main() {
     });
 
     testWidgets('a backdrop filter is named as unhandled, and its content still drawn', (WidgetTester tester) async {
-      final _Shot shot = await _shoot(
-        tester,
-        Stack(
-          children: <Widget>[
-            _scene(),
-            Positioned(
-              left: 10,
-              top: 10,
-              width: 40,
-              height: 40,
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-                child: const ColoredBox(color: Color(0x40FFFFFF)),
-              ),
-            ),
-          ],
-        ),
-      );
+      final _Shot shot = await _shoot(tester, _backdropOverScene((Widget b) => b));
       expect(shot.log.unhandledLayers, <String>['BackdropFilterLayer']);
       expect(shot.liveTreeChanges, isEmpty);
       shot.dispose();
@@ -899,6 +972,24 @@ Widget _maskOverSmallChild(BlendMode mode) => Padding(
   ),
 );
 
+Widget _backdropOverScene(Widget Function(Widget backdrop) around) => Stack(
+  children: <Widget>[
+    _scene(),
+    Positioned(
+      left: 10,
+      top: 10,
+      width: 40,
+      height: 40,
+      child: around(
+        BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+          child: const ColoredBox(color: Color(0x40FFFFFF)),
+        ),
+      ),
+    ),
+  ],
+);
+
 Widget _placed(Widget child) => Stack(
   children: <Widget>[
     _scene(),
@@ -1294,4 +1385,106 @@ Future<int> _differing(WidgetTester tester, ui.Image a, ui.Image b, {int toleran
     }
   });
   return n;
+}
+
+class _TriangleClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) => Path()
+    ..moveTo(0, size.height)
+    ..lineTo(size.width, size.height)
+    ..lineTo(size.width / 2, 0)
+    ..close();
+
+  @override
+  bool shouldReclip(_TriangleClipper oldClipper) => false;
+}
+
+class _EveryCall extends CustomPainter {
+  const _EveryCall(this.image);
+
+  final ui.Image image;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint paint = Paint()..color = const Color(0x80FF00FF);
+    final int count = canvas.getSaveCount();
+    canvas.save();
+    canvas.translate(5, 5);
+    canvas.scale(1.1, 0.9);
+    canvas.rotate(0.05);
+    canvas.skew(0.05, 0.02);
+    canvas.transform(Matrix4.identity().storage);
+    canvas.clipRect(const Rect.fromLTWH(0, 0, 100, 100));
+    canvas.clipRRect(RRect.fromRectXY(const Rect.fromLTWH(0, 0, 100, 100), 8, 8));
+    canvas.clipPath(Path()..addOval(const Rect.fromLTWH(0, 0, 100, 100)));
+    canvas.clipRSuperellipse(RSuperellipse.fromRectXY(const Rect.fromLTWH(0, 0, 100, 100), 8, 8));
+    canvas.getLocalClipBounds();
+    canvas.getDestinationClipBounds();
+    canvas.getTransform();
+    canvas.drawColor(const Color(0x10FF0000), BlendMode.srcOver);
+    canvas.drawPaint(Paint()..color = const Color(0x10 << 24 | 0x0000FF));
+    canvas.drawLine(const Offset(0, 0), const Offset(40, 40), paint);
+    canvas.drawRect(const Rect.fromLTWH(2, 2, 20, 20), paint);
+    canvas.drawRRect(RRect.fromRectXY(const Rect.fromLTWH(4, 4, 20, 20), 4, 4), paint);
+    canvas.drawDRRect(
+      RRect.fromRectXY(const Rect.fromLTWH(6, 6, 30, 30), 4, 4),
+      RRect.fromRectXY(const Rect.fromLTWH(10, 10, 20, 20), 2, 2),
+      paint,
+    );
+    canvas.drawRSuperellipse(RSuperellipse.fromRectXY(const Rect.fromLTWH(8, 8, 20, 20), 4, 4), paint);
+    canvas.drawOval(const Rect.fromLTWH(10, 10, 30, 20), paint);
+    canvas.drawCircle(const Offset(30, 30), 8, paint);
+    canvas.drawArc(const Rect.fromLTWH(12, 12, 30, 30), 0, 2, true, paint);
+    canvas.drawPath(Path()..addRect(const Rect.fromLTWH(14, 14, 10, 10)), paint);
+    canvas.drawImage(image, const Offset(60, 60), paint);
+    canvas.drawImageRect(image, const Rect.fromLTWH(0, 0, 4, 4), const Rect.fromLTWH(70, 60, 8, 8), paint);
+    canvas.drawImageNine(image, const Rect.fromLTWH(1, 1, 2, 2), const Rect.fromLTWH(80, 60, 12, 12), paint);
+    canvas.drawPoints(ui.PointMode.points, const <Offset>[Offset(90, 90), Offset(95, 95)], paint..strokeWidth = 3);
+    canvas.drawRawPoints(ui.PointMode.lines, Float32List.fromList(<double>[90, 100, 100, 110]), paint);
+    canvas.drawVertices(
+      ui.Vertices(
+        ui.VertexMode.triangles,
+        const <Offset>[Offset(100, 10), Offset(120, 10), Offset(110, 30)],
+        colors: const <Color>[kRed, kGreen, kBlue],
+      ),
+      BlendMode.srcOver,
+      paint,
+    );
+    canvas.drawAtlas(
+      image,
+      <RSTransform>[
+        RSTransform.fromComponents(rotation: 0, scale: 1, anchorX: 0, anchorY: 0, translateX: 100, translateY: 40),
+      ],
+      const <Rect>[Rect.fromLTWH(0, 0, 4, 4)],
+      null,
+      null,
+      null,
+      paint,
+    );
+    canvas.drawRawAtlas(
+      image,
+      Float32List.fromList(<double>[1, 0, 110, 40]),
+      Float32List.fromList(<double>[0, 0, 4, 4]),
+      null,
+      null,
+      null,
+      paint,
+    );
+    final ui.PictureRecorder recorder = ui.PictureRecorder();
+    Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 6, 6), Paint()..color = const Color(0xFF00FFFF));
+    final ui.Picture picture = recorder.endRecording();
+    canvas.drawPicture(picture);
+    picture.dispose();
+    final ui.ParagraphBuilder builder = ui.ParagraphBuilder(ui.ParagraphStyle())..addText('g');
+    final ui.Paragraph paragraph = builder.build()..layout(const ui.ParagraphConstraints(width: 40));
+    canvas.drawParagraph(paragraph, const Offset(20, 80));
+    canvas.drawShadow(Path()..addRect(const Rect.fromLTWH(40, 80, 20, 20)), const Color(0xFF000000), 4, false);
+    canvas.saveLayer(const Rect.fromLTWH(0, 0, 60, 60), Paint()..color = const Color(0x80FFFFFF));
+    canvas.drawRect(const Rect.fromLTWH(0, 0, 30, 30), paint);
+    canvas.restore();
+    canvas.restoreToCount(count);
+  }
+
+  @override
+  bool shouldRepaint(_EveryCall oldDelegate) => false;
 }
