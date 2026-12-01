@@ -280,6 +280,56 @@ void main() {
     expect(load.capturedSurfaceCount, 1, reason: 'the ledger priced a capture for the declared surface');
   });
 
+  testWidgets('a still screen with declared and captured glass takes no capture per frame', (
+    WidgetTester tester,
+  ) async {
+    // The declared draw is a layer the watch cannot read. Unskipped, it is a
+    // change over its whole bounds on every pass, and with a captured surface
+    // on the same host that is a capture per frame on a screen where nothing
+    // moves (https://github.com/PlugFox/g1455/issues/51).
+    //
+    // Breaks: in `_noteCompositedChanges`, `_declaredDraw(surface.drawLayer, …)`
+    // -> `null`: a capture on every one of the still frames.
+    final hostKey = GlobalKey();
+    await _pump(
+      tester,
+      _wrap(
+        GlassHost(
+          key: hostKey,
+          hardware: GlassHardware.appleMetal,
+          finish: GlassFinish.regularDark,
+          child: GlassBackdrop.color(
+            _kGrey,
+            child: Stack(
+              children: <Widget>[
+                const Positioned(left: 20, top: 40, width: 160, height: 80, child: GlassSurface()),
+                Positioned(
+                  left: 20,
+                  top: 200,
+                  width: 160,
+                  height: 80,
+                  child: GlassBackdrop.live(child: const GlassSurface()),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      frames: 8,
+    );
+    final List<RenderGlassSurface> surfaces = _surfaces(tester);
+    expect(surfaces[0].paintsWithDeclaredBackdrop, greaterThan(0), reason: 'nothing drew over the declaration');
+    expect(surfaces[1].readsDeclaredBackdrop, isFalse);
+    final dynamic host = hostKey.currentState!;
+    expect(host.recorded, greaterThan(0), reason: 'the live surface was not captured');
+
+    final int settled = host.recorded as int;
+    for (var i = 0; i < 10; i++) {
+      await tester.pump();
+    }
+    expect(host.recorded, settled, reason: 'a still screen took a capture per frame');
+  });
+
   testWidgets('a fused group over a declared backdrop samples it and captures nothing', (WidgetTester tester) async {
     final hostKey = GlobalKey();
     await _pump(
