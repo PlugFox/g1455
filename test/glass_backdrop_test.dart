@@ -280,55 +280,63 @@ void main() {
     expect(load.capturedSurfaceCount, 1, reason: 'the ledger priced a capture for the declared surface');
   });
 
-  testWidgets('a still screen with declared and captured glass takes no capture per frame', (
-    WidgetTester tester,
-  ) async {
-    // The declared draw is a layer the watch cannot read. Unskipped, it is a
-    // change over its whole bounds on every pass, and with a captured surface
-    // on the same host that is a capture per frame on a screen where nothing
-    // moves (https://github.com/PlugFox/g1455/issues/51).
-    //
-    // Breaks: in `_noteCompositedChanges`, `_declaredDraw(surface.drawLayer, …)`
-    // -> `null`: a capture on every one of the still frames.
-    final hostKey = GlobalKey();
-    await _pump(
-      tester,
-      _wrap(
+  for (final bool grouped in <bool>[false, true]) {
+    final String kind = grouped ? 'fused group' : 'surface';
+    testWidgets('a declared $kind skips idle captures and still invalidates on repaint (#51)', (
+      WidgetTester tester,
+    ) async {
+      final hostKey = GlobalKey();
+      Widget scene(Color color) => _wrap(
         GlassHost(
           key: hostKey,
           hardware: GlassHardware.appleMetal,
           finish: GlassFinish.regularDark,
           child: GlassBackdrop.color(
-            _kGrey,
+            color,
             child: Stack(
               children: <Widget>[
-                const Positioned(left: 20, top: 40, width: 160, height: 80, child: GlassSurface()),
                 Positioned(
                   left: 20,
-                  top: 200,
+                  top: 40,
+                  width: 160,
+                  height: 220,
+                  child: grouped ? Center(child: _pair) : const GlassSurface(),
+                ),
+                const Positioned(
+                  left: 110,
+                  top: 110,
                   width: 160,
                   height: 80,
-                  child: GlassBackdrop.live(child: const GlassSurface()),
+                  child: GlassBackdrop.live(child: GlassSurface()),
                 ),
               ],
             ),
           ),
         ),
-      ),
-      frames: 8,
-    );
-    final List<RenderGlassSurface> surfaces = _surfaces(tester);
-    expect(surfaces[0].paintsWithDeclaredBackdrop, greaterThan(0), reason: 'nothing drew over the declaration');
-    expect(surfaces[1].readsDeclaredBackdrop, isFalse);
-    final dynamic host = hostKey.currentState!;
-    expect(host.recorded, greaterThan(0), reason: 'the live surface was not captured');
+      );
+      await _pump(tester, scene(_kGrey), frames: 8);
+      if (grouped) {
+        final RenderGlassGroup group = tester.renderObject<RenderGlassGroup>(find.byType(GlassGroup));
+        expect(group.drawLayer, isNotNull);
+        expect(group.readsDeclaredBackdrop, isTrue);
+      } else {
+        expect(_surfaces(tester).first.paintsWithDeclaredBackdrop, greaterThan(0));
+      }
+      expect(_surfaces(tester).last.readsDeclaredBackdrop, isFalse);
+      final dynamic host = hostKey.currentState!;
+      final int settled = host.recorded as int;
+      expect(settled, greaterThan(0), reason: 'the live surface was not captured');
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+      }
+      expect(host.recorded, settled, reason: 'a still screen took another capture');
+      expect(tester.binding.hasScheduledFrame, isFalse);
 
-    final int settled = host.recorded as int;
-    for (var i = 0; i < 10; i++) {
-      await tester.pump();
-    }
-    expect(host.recorded, settled, reason: 'a still screen took a capture per frame');
-  });
+      await _pump(tester, scene(_kOrange));
+      expect(host.recorded, greaterThan(settled), reason: 'a changed declaration did not invalidate the capture');
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+  }
 
   testWidgets('a fused group over a declared backdrop samples it and captures nothing', (WidgetTester tester) async {
     final hostKey = GlobalKey();

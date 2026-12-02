@@ -1,4 +1,4 @@
-## Unreleased
+## 0.5.1 - 2026-12-02
 
 ### Fixed
 
@@ -10,6 +10,11 @@
   120 frames a second on a screen where nothing moved. That draw is now
   skipped by the watch, as a captured surface's is; the surface's subtree is
   still watched, and its repaints still reach the host.
+
+- Edge clamping now repeats rasterized screen texels (#50). Text in
+  slots that extend past the screen is rasterized at the atlas resolution,
+  avoiding oversized glyphs in Impeller. Edge slots share one intermediate
+  snapshot. The final atlas can still fold its blur into the final snapshot.
 
 ## 0.5.0 - 2026-11-21
 

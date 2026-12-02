@@ -199,6 +199,60 @@ void main() {
     expect(clamped.at(slot.toAtlas(const Offset(281.5, 73.5))), kMark, reason: 'the mark inside moved');
   });
 
+  test('widely offscreen slots repeat the rasterized edge texel (#50)', () async {
+    const screen = Rect.fromLTWH(0, 0, 64, 64);
+    const ratio = 3.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)
+      ..drawRect(screen, Paint()..color = kPage)
+      // Each stripe covers only part of the edge texel. Stretching the vector
+      // scene would turn that fraction into a band of its own colour.
+      ..drawRect(const Rect.fromLTRB(0, 0, 0.16, 64), Paint()..color = kMark)
+      ..drawRect(const Rect.fromLTRB(63.84, 0, 64, 64), Paint()..color = kOther);
+    final paragraph =
+        (ui.ParagraphBuilder(ui.ParagraphStyle(fontSize: 18))
+              ..pushStyle(ui.TextStyle(color: kMark))
+              ..addText('邊緣 Flutter'))
+            .build()
+          ..layout(const ui.ParagraphConstraints(width: 200));
+    canvas.drawParagraph(paragraph, const Offset(-5, 8));
+    paragraph.dispose();
+    final ui.Picture page = recorder.endRecording();
+    addTearDown(page.dispose);
+    final AtlasLayout layout = AtlasLayout.pack(
+      const <Rect>[Rect.fromLTRB(-160, -120, 24, 36), Rect.fromLTRB(40, 24, 190, 180)],
+      pixelRatio: ratio,
+    );
+    final _Atlas bare = await _Atlas.of(layout, layout.record(page));
+    var edgeSnapshots = 0;
+    final _Atlas clamped = await _Atlas.of(
+      layout,
+      layout.record(
+        page,
+        screen: screen,
+        snapshot: (ui.Picture picture, int width, int height) {
+          edgeSnapshots++;
+          return picture.toImageSync(width, height);
+        },
+      ),
+    );
+    expect(edgeSnapshots, 1, reason: 'both edge slots should share a rasterization');
+    for (final AtlasSlot slot in layout.slots) {
+      final bool left = slot.index == 0;
+      final double edge = left ? screen.left : screen.right;
+      final double edgeCenter = edge + (left ? 0.5 : -0.5) / ratio;
+      final double y = left ? 16.5 : 47.5;
+      final Color pixel = bare.at(slot.toAtlas(Offset(edgeCenter, y)));
+      for (final double depth in <double>[1, 24, 90]) {
+        final Offset position = slot.toAtlas(Offset(edge + (left ? -depth : depth), y));
+        expect(clamped.at(position), pixel, reason: 'slot ${slot.index}, $depth px beyond the edge');
+      }
+      final Offset corner = slot.toAtlas(left ? const Offset(-36, -36) : const Offset(100, 100));
+      final double cornerY = left ? 0.5 / ratio : screen.bottom - 0.5 / ratio;
+      expect(clamped.at(corner), bare.at(slot.toAtlas(Offset(edgeCenter, cornerY))));
+    }
+  });
+
   test('a slot inside the screen is recorded as it was, and one wholly past it too', () async {
     const inside = Rect.fromLTWH(100, 60, 50, 40);
     const beyond = Rect.fromLTWH(400, 60, 50, 40);

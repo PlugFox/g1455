@@ -2,7 +2,8 @@
 An application has no reason to import it.
 
 - The host's published proxy and its counters, [GlassProxyHandle](../glass_diagnostics/GlassProxyHandle-class.html) through
-  [GlassProxyScope](../glass_diagnostics/GlassProxyScope-class.html): `snapshots` counts the captures, `readBacks` the backdrop
+  [GlassProxyScope](../glass_diagnostics/GlassProxyScope-class.html): `snapshots` counts atlas rasterizations, including
+  intermediate passes for edge clamping and split blur. `readBacks` counts the backdrop
   readings, `throttled` the holds thermal pressure bought.
 - What the capture walk observed on the last frame, [WalkLog](../glass_diagnostics/WalkLog-class.html), as
   `handle.frame?.log`: subtrees it handed to the engine because it draws them apart from it (`fellBack`), and what it
