@@ -14,6 +14,12 @@ The shadow filter sees the draws a subtree makes, not what is inside them: a
 shadow recorded into a cached `Picture`, and a text's `TextStyle.shadows`, are
 drawn into the capture whatever the filter says.
 
+The capture paints a `BackdropFilter`'s child with the filter omitted.
+Opacity folded into an image filter and shader masks that draw beyond their
+child can also differ when the effect's subtree contains glass or a capture
+declaration. The host reports these cases through `WalkLog`.
+[Capture walk limitations](https://github.com/PlugFox/g1455/issues/37)
+
 ## A stand-in for a video
 
 ```dart
