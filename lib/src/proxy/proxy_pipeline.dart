@@ -661,7 +661,11 @@ class GlassProxyPipeline {
       context.finish();
 
       final ui.Picture scene = _singlePictureOf(handle.layer!);
-      final ui.Picture packed = update.layout.record(scene, screen: sceneBounds ?? _boundsOf(root));
+      final ui.Picture packed = update.layout.record(
+        scene,
+        screen: sceneBounds ?? _boundsOf(root),
+        snapshot: _snapshot,
+      );
       // The folded pass draws the packed atlas once more, inside a layer that
       // carries the filter. One extra `Picture` object and no extra
       // rasterization — `drawPicture` splices the ops in — against one whole
@@ -759,9 +763,9 @@ class GlassProxyPipeline {
     return null;
   }
 
-  /// How many snapshots this pipeline has rasterized: one per recorded frame
-  /// on [ProxyBlurPass.folded] and [ProxyBlurPass.none], two on
-  /// [ProxyBlurPass.split] when a residual is left to blur.
+  /// How many atlas snapshots this pipeline has rasterized. Each capture has
+  /// one final snapshot, plus an intermediate for edge clamping if needed and
+  /// one more on [ProxyBlurPass.split] when a residual is left to blur.
   ///
   /// The observable trace of [blurPass]: `split` and `folded` draw the same
   /// picture at the same divisor with the same sigma, so without this count a
