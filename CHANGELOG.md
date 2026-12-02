@@ -1,3 +1,16 @@
+## Unreleased
+
+### Fixed
+
+- A still screen with glass over a declared backdrop and glass on the capture
+  no longer takes a capture on every frame (#51). The declared glass's draw is
+  a layer the host's layer watch cannot read, so it reported a change over the
+  whole surface on every pass; the capture that followed repainted the
+  captured glass, which was a new frame, which walked the same layer again —
+  120 frames a second on a screen where nothing moved. That draw is now
+  skipped by the watch, as a captured surface's is; the surface's subtree is
+  still watched, and its repaints still reach the host.
+
 ## 0.5.0 - 2026-11-21
 
 ### Behaviour changes

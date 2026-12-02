@@ -1449,6 +1449,20 @@ class _GlassHostState extends State<GlassHost> {
     _oracle.noteChange();
   }
 
+  /// The draw of glass over a declared backdrop, which the watch has to skip
+  /// although the surface itself is ordinary content.
+  ///
+  /// Such glass is in the proxy — another surface's capture sees it — so its
+  /// subtree stays watched. But its draw is a `GlassDrawLayer`, which the watch
+  /// cannot read and describes as new on every pass: a change over its whole
+  /// bounds, every frame. With a captured surface on the same host that is a
+  /// loop on a still screen — the "change" retakes the capture, the capture
+  /// repaints the captured surface, the repaint is a frame, and the frame walks
+  /// the unreadable draw again. What the draw shows changes only when the
+  /// surface repaints, and a repaint reaches the oracle through the repaint
+  /// observer, so skipping the layer loses nothing the watch could have seen.
+  static Layer? _declaredDraw(Layer? drawLayer, bool declared) => declared ? drawLayer : null;
+
   /// Ask the composited output whether anything under the host moved.
   ///
   /// The one input that has no blind spot, and the reason a declaration can be
@@ -1483,7 +1497,7 @@ class _GlassHostState extends State<GlassHost> {
       // so a change there invalidates it like any other content, while the
       // draw itself is replaced by every publish and would record for ever.
       final Layer? layer = !surface.excludedFromProxy
-          ? null
+          ? _declaredDraw(surface.drawLayer, surface.readGeometry()?.declared ?? false)
           : levels.bears(surface)
           ? surface.drawLayer
           : surface.compositedLayer;
@@ -1496,7 +1510,7 @@ class _GlassHostState extends State<GlassHost> {
     // nothing inside it is in the proxy to be invalidated.
     for (final GlassSurfaceCluster cluster in _ledger.clusters) {
       final Layer? layer = !cluster.excludedFromProxy
-          ? null
+          ? _declaredDraw(cluster.drawLayer, cluster is GlassBlendGroup && cluster.declared)
           : cluster.members.any(levels.bears)
           ? cluster.drawLayer
           : cluster.compositedLayer;
